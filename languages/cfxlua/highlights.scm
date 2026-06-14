@@ -136,6 +136,13 @@
     "loadstring" "module" "next" "pairs" "pcall" "print" "rawequal" "rawget" "rawset" "require"
     "select" "setfenv" "setmetatable" "tonumber" "tostring" "type" "unpack" "xpcall"))
 
+; CfxLua
+(compound_operator) @operator
+
+"?" @operator
+
+(hash_literal) @string.special
+
 ; Others
 (comment) @comment
 

@@ -1,16 +1,35 @@
 use std::fs;
 use zed_extension_api::{
-    self as zed, lsp::CompletionKind, settings::LspSettings, CodeLabel, CodeLabelSpan,
+    self as zed, lsp::CompletionKind, serde_json, settings::LspSettings, CodeLabel, CodeLabelSpan,
     LanguageServerId, Result,
 };
+
+const ADDON_TARBALL: &str =
+    "https://github.com/overextended/fivem-lls-addon/archive/refs/heads/main.tar.gz";
+const ADDON_DOWNLOAD_DIR: &str = "fivem-lls-addon";
+const ADDON_EXTRACTED_SUBDIR: &str = "fivem-lls-addon-main";
+
+// mirrors fivem-lls-addon/config.json
+const NONSTANDARD_SYMBOLS: &[&str] = &[
+    "/**/", "`", "+=", "-=", "*=", "/=", "<<=", ">>=", "&=", "|=", "^=",
+];
+
+const IGNORE_DIRS: &[&str] = &[".vscode", ".git", ".github", "node_modules", "web"];
 
 struct LuaBinary {
     path: String,
     args: Option<Vec<String>>,
 }
 
+#[derive(Clone)]
+struct CfxAddon {
+    library: String,
+    plugin: String,
+}
+
 struct LuaExtension {
     cached_binary_path: Option<String>,
+    cached_addon: Option<CfxAddon>,
 }
 
 impl LuaExtension {
@@ -103,7 +122,9 @@ impl LuaExtension {
                 fs::read_dir(".").map_err(|e| format!("failed to list working directory {e}"))?;
             for entry in entries {
                 let entry = entry.map_err(|e| format!("failed to load directory entry {e}"))?;
-                if entry.file_name().to_str() != Some(&version_dir) {
+                let name = entry.file_name();
+                let name = name.to_str();
+                if name != Some(&version_dir) && name != Some(ADDON_DOWNLOAD_DIR) {
                     fs::remove_dir_all(entry.path()).ok();
                 }
             }
@@ -112,12 +133,65 @@ impl LuaExtension {
         self.cached_binary_path = Some(binary_path.clone());
         Ok(binary_path)
     }
+
+    fn cfx_addon(&mut self) -> Result<CfxAddon> {
+        let work_dir =
+            std::env::current_dir().map_err(|e| format!("failed to resolve work dir: {e}"))?;
+        let root = work_dir
+            .join(ADDON_DOWNLOAD_DIR)
+            .join(ADDON_EXTRACTED_SUBDIR);
+        let library = root.join("library");
+        let plugin = root.join("plugin.lua");
+
+        let installed = fs::metadata(&library).is_ok_and(|stat| stat.is_dir());
+
+        if let Some(addon) = &self.cached_addon {
+            if installed {
+                return Ok(addon.clone());
+            }
+        }
+
+        if !installed {
+            zed::download_file(
+                ADDON_TARBALL,
+                ADDON_DOWNLOAD_DIR,
+                zed::DownloadedFileType::GzipTar,
+            )
+            .map_err(|e| format!("failed to download fivem-lls-addon: {e}"))?;
+        }
+
+        let addon = CfxAddon {
+            library: library.to_string_lossy().into_owned(),
+            plugin: plugin.to_string_lossy().into_owned(),
+        };
+        self.cached_addon = Some(addon.clone());
+        Ok(addon)
+    }
+}
+
+fn merge_json(base: &mut serde_json::Value, overrides: &serde_json::Value) {
+    match (base, overrides) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(override_map)) => {
+            for (key, value) in override_map {
+                merge_json(
+                    base_map
+                        .entry(key.clone())
+                        .or_insert(serde_json::Value::Null),
+                    value,
+                );
+            }
+        }
+        (base_slot, override_value) => {
+            *base_slot = override_value.clone();
+        }
+    }
 }
 
 impl zed::Extension for LuaExtension {
     fn new() -> Self {
         Self {
             cached_binary_path: None,
+            cached_addon: None,
         }
     }
 
@@ -194,8 +268,33 @@ impl zed::Extension for LuaExtension {
         server_id: &zed_extension_api::LanguageServerId,
         worktree: &zed_extension_api::Worktree,
     ) -> zed_extension_api::Result<Option<zed_extension_api::serde_json::Value>> {
-        LspSettings::for_worktree(server_id.as_ref(), worktree)
-            .map(|lsp_settings| lsp_settings.settings.clone())
+        let mut config = serde_json::json!({
+            "Lua": {
+                "runtime": {
+                    "version": "Lua 5.4",
+                    "nonstandardSymbol": NONSTANDARD_SYMBOLS,
+                },
+            }
+        });
+
+        // Keep the syntax defaults above if the addon download fails (e.g. offline).
+        if let Ok(addon) = self.cfx_addon() {
+            config["Lua"]["runtime"]["plugin"] = serde_json::json!(addon.plugin);
+            config["Lua"]["workspace"] = serde_json::json!({
+                "library": [addon.library],
+                "checkThirdParty": false,
+                "ignoreDir": IGNORE_DIRS,
+            });
+        }
+
+        if let Some(user_settings) = LspSettings::for_worktree(server_id.as_ref(), worktree)
+            .ok()
+            .and_then(|lsp_settings| lsp_settings.settings.clone())
+        {
+            merge_json(&mut config, &user_settings);
+        }
+
+        Ok(Some(config))
     }
 }
 
