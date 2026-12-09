@@ -11,7 +11,7 @@ const ADDON_EXTRACTED_SUBDIR: &str = "fivem-lls-addon-main";
 
 // mirrors fivem-lls-addon/config.json
 const NONSTANDARD_SYMBOLS: &[&str] = &[
-    "/**/", "`", "+=", "-=", "*=", "/=", "<<=", ">>=", "&=", "|=", "^=",
+    "/**/", "`", "+=", "-=", "*=", "/=", "<<=", ">>=", "&=", "|=", "^=", "?.", "?[",
 ];
 
 const IGNORE_DIRS: &[&str] = &[".vscode", ".git", ".github", "node_modules", "web"];
@@ -271,7 +271,7 @@ impl zed::Extension for LuaExtension {
         let mut config = serde_json::json!({
             "Lua": {
                 "runtime": {
-                    "version": "Lua 5.4",
+                    "version": "Lua 5.5",
                     "nonstandardSymbol": NONSTANDARD_SYMBOLS,
                 },
             }

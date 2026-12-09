@@ -1,7 +1,7 @@
 id = "cfxlua"
 name = "CfxLua"
 description = "CitizenFX Lua (FiveM / RedM): cfx syntax highlighting plus lua-language-server auto-configured with the fivem-lls-addon type definitions."
-version = "0.1.0"
+version = "0.2.0"
 schema_version = 1
 authors = ["jonny <jonny@jxdev.io>"]
 repository = "https://github.com/jxnnyo/zed-cfxlua"
